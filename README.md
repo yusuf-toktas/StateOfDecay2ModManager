@@ -15,7 +15,7 @@ A desktop mod manager for **State of Decay 2** on Windows and Linux. Install mod
 - **Nexus Mods**: pictures, descriptions, categories, update badges and a Discover tab work without an account. Connect your account for one-click downloads and updates.
 - **Safe by design**: mods stay in the manager's library and are hardlinked into the game. Files the manager didn't place are never deleted; anything that has to be overwritten is backed up first.
 - **16 languages**, picked automatically from your system, with a light, dark or system theme.
-- **Font patch for more languages**: the game's fonts lack Turkish ğ ş ı İ and most other accented letters. *Settings → Language support* adds all of Latin Extended-A (Turkish, Polish, Czech, Romanian, Hungarian, Croatian and more) to the game's own fonts, drawn in each font's style, and installs it as a mod you can turn off. It is built from your own game files, so no font files are passed around.
+- **Font patch for more languages**: the game's fonts lack Turkish ğ ş ı İ and most other accented letters. *Settings → Language support* adds all of Latin Extended-A (Turkish, Polish, Czech, Romanian, Hungarian, Croatian and more) to the game's own fonts, drawn in each font's style, and installs it as a mod you can turn off. It is built from your own game files, so no font files are passed around. Also available as a standalone tool: [SoD2 Font Patch](https://github.com/yusuf-toktas/StateOfDecay2FontPatch).
 
 ![Discover, light theme](docs/screenshots/discover-light.png)
 
