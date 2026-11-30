@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Ana pencere: olaylar, sürükle-bırak ve uygulamanın kendi komutları.",
+  "description": "Main window: only listening to the app's own events (state changes, tasks, file drops). Everything else goes through the app's own commands.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

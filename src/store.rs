@@ -6,7 +6,7 @@
 //!   cooked -> Saved/Cooked/WindowsNoEditor/<game path> (the later mod wins)
 //! Files the manager didn't place are never deleted; overwritten ones are backed up first.
 
-use crate::{archive, nexus, pak, platform};
+use crate::{archive, nexus, oauth, pak, platform};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -396,7 +396,9 @@ pub struct Store {
     pub tasks: Vec<Task>,
     pub rev: u64,
     pub nexus_user: Option<Value>,
-    pub api_key: Option<String>,
+    pub session: Option<oauth::Session>,
+    /// One-time message for the UI (e.g. the sign-in expired).
+    pub notice: Option<Msg>,
     pak_cache: HashMap<(PathBuf, [u64; 2]), Result<Vec<String>, String>>,
     game_index: Option<GameIndex>,
 }
@@ -418,7 +420,8 @@ impl Store {
             tasks: Vec::new(),
             rev: 0,
             nexus_user: None,
-            api_key: None,
+            session: None,
+            notice: None,
             pak_cache: HashMap::new(),
             game_index: None,
         }
@@ -913,13 +916,19 @@ impl Store {
                 "saved_dir": s.saved_dir, "game_dir": s.game_dir, "nxm": s.nxm, "lang": s.lang, "theme": s.theme,
                 "saved_ok": self.saved().is_dir(),
                 "game_ok": !s.game_dir.is_empty() && Path::new(&s.game_dir).join("StateOfDecay2").is_dir(),
-                "connected": self.api_key.is_some(), "user": self.nexus_user,
+                "connected": self.session.is_some(), "user": self.nexus_user,
+                "login": oauth::busy(), "oauth_ready": oauth::configured(), "manage_url": oauth::MANAGE_URL,
                 "key_store": platform::KEY_STORE, "platform": platform::PLATFORM,
             },
+            "notice": self.notice.take(),
         })
     }
 
     pub fn update_settings(&mut self, patch: &Value) -> Res<Value> {
+        let lang_ok = |v: &str| v.len() <= 16 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        if patch["lang"].as_str().is_some_and(|v| !lang_ok(v)) || patch["theme"].as_str().is_some_and(|v| !["system", "light", "dark"].contains(&v)) {
+            return Err(Msg::new("bad_setting"));
+        }
         if let Some(g) = patch["game_dir"].as_str() {
             let g = g.trim();
             if !g.is_empty() && !Path::new(g).join("StateOfDecay2").is_dir() {
@@ -1166,24 +1175,15 @@ pub fn discover(shared: &Shared, text: &str, sort: &str, offset: u64) -> Res<Val
     Ok(r)
 }
 
-pub fn connect(shared: &Shared, key: &str) -> Res<Value> {
-    let key = key.trim();
-    let user = nexus::validate(key)?;
-    let data = lock(shared).data.clone();
-    platform::secret_set(&data, key)?;
-    let mut st = lock(shared);
-    st.api_key = Some(key.to_string());
-    st.nexus_user = Some(user.clone());
-    st.rev += 1;
-    Ok(user)
-}
-
-pub fn disconnect(shared: &Shared) {
-    let mut st = lock(shared);
-    platform::secret_delete(&st.data);
-    st.api_key = None;
-    st.nexus_user = None;
-    st.rev += 1;
+/// Runs a Nexus Mods API call with a valid access token of the signed-in user. A token Nexus
+/// Mods rejects is refreshed on the next call.
+pub fn with_token<T>(shared: &Shared, f: impl FnOnce(&str) -> Res<T>) -> Res<T> {
+    let token = oauth::access_token(shared)?;
+    f(&token).inspect_err(|e| {
+        if e.code == "nexus_auth" {
+            oauth::expire(shared);
+        }
+    })
 }
 
 /// Downloads one file from Nexus and installs it, reporting progress on the task.
@@ -1195,13 +1195,12 @@ pub fn fetch_install(
     auth: Option<(String, String)>,
     notify: &dyn Fn(),
 ) -> Res<Value> {
-    let key = lock(shared).api_key.clone().ok_or_else(|| Msg::new("need_key"))?;
-    let info = nexus::file_info(&key, mod_id, file_id)?;
+    let info = with_token(shared, |t| nexus::file_info(t, mod_id, file_id))?;
     let fname = safe_file_name(info["file_name"].as_str().unwrap_or(""), &format!("{mod_id}-{file_id}.zip"));
     let shown = info["name"].as_str().unwrap_or(&fname).to_string();
     lock(shared).task_set(task, |t| t.label = Msg::with("task.downloading", json!({ "name": shown })));
     notify();
-    let links = nexus::download_links(&key, mod_id, file_id, auth.as_ref())?;
+    let links = with_token(shared, |t| nexus::download_links(t, mod_id, file_id, auth.as_ref()))?;
     let uri = links.first().ok_or_else(|| Msg::new("no_download"))?;
     let tmp = tempfile::Builder::new().prefix("sod2mm-dl-").tempdir()?;
     let dest = tmp.path().join(&fname);
@@ -1263,6 +1262,54 @@ mod tests {
             z.write_all(data).unwrap();
         }
         z.finish().unwrap();
+    }
+
+    /// Load and stability check: 300 pak mods (each overriding a shared asset), reordered,
+    /// toggled, redeployed. Run with `cargo test --release stress -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn stress_many_mods() {
+        use std::time::Instant;
+        let dir = tempfile::tempdir().unwrap();
+        let (saved, data) = (dir.path().join("Saved"), dir.path().join("data"));
+        fs::create_dir_all(&saved).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("settings.json"), json!({ "saved_dir": saved, "game_dir": "" }).to_string()).unwrap();
+        let shared: Shared = Arc::new(Mutex::new(Store::open(data.clone())));
+        let t = Instant::now();
+        for i in 0..300 {
+            let p = dir.path().join(format!("Mod{i}.pak"));
+            fs::write(&p, pak::make_pak(&["Items/Shared.uasset", &format!("Items/Own{i}.uasset")])).unwrap();
+            install(&shared, &p, &format!("Mod{i}.pak"), Hint::default()).unwrap();
+        }
+        let install_time = t.elapsed();
+        let mut st = lock(&shared);
+        let t = Instant::now();
+        let s = st.state();
+        let state_time = t.elapsed();
+        let t = Instant::now();
+        st.state();
+        let warm_state = t.elapsed(); // pak contents are cached by size and time stamp
+        assert_eq!(s["mods"].as_array().unwrap().len(), 300);
+        assert_eq!(s["conflicts"].as_array().unwrap().len(), 1); // the shared asset; the last mod wins
+        let mut order = st.prof().order.clone();
+        order.reverse();
+        let t = Instant::now();
+        st.set_order(order).unwrap();
+        let reorder_time = t.elapsed();
+        let ids = st.prof().order.clone();
+        for id in ids.iter().step_by(3) {
+            st.set_enabled(id, false).unwrap();
+        }
+        let t = Instant::now();
+        st.deploy(false).unwrap(); // nothing to do: all in place
+        let idle_deploy = t.elapsed();
+        assert_eq!(walk(&saved.join("Paks")).len(), 200);
+        st.deploy(true).unwrap();
+        assert!(walk(&saved.join("Paks")).is_empty());
+        st.deploy(false).unwrap();
+        assert_eq!(walk(&saved.join("Paks")).len(), 200);
+        println!("300 installs {install_time:?}, first state() {state_time:?}, next state() {warm_state:?}, reorder+redeploy {reorder_time:?}, idle deploy {idle_deploy:?}");
     }
 
     fn mod_by<'a>(st: &'a Value, id: &str) -> &'a Value {

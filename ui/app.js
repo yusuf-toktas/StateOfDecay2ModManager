@@ -106,6 +106,7 @@ async function load() {
       }
       applyTheme(S.settings.theme);
       render();
+      if (S.notice) toast(msg(S.notice), 'warn', 15000); // one-time (sign-in expired, old API key removed)
     } catch (e) { toast(msg(e), 'bad'); }
     loading = null;
   })();
@@ -184,7 +185,7 @@ function renderRail() {
   const u = S.settings.user;
   const av = cssUrl(u?.avatar);
   $('#account').innerHTML = `<span class="avatar"${av ? ` style="background-image:url('${av}')"` : ''}>${av ? '' : icon('user')}</span>
-    <span><b>${esc(u?.name || (S.settings.connected ? 'Nexus Mods' : t('nexus.notConnected')))}</b>
+    <span><b>${esc(u?.name || (S.settings.connected ? 'Nexus Mods' : t('nexus.notSignedIn')))}</b>
     <small>${esc(u ? (u.premium ? t('nexus.premium') : t('nexus.free')) : 'Nexus Mods')}</small></span>`;
 }
 
@@ -358,13 +359,14 @@ function renderSettings() {
   </section>
   <section class="panel"><h3>${esc(t('set.nexus'))}</h3>
     ${s.connected ? `<div class="user"><span class="avatar"${av ? ` style="background-image:url('${av}')"` : ''}>${av ? '' : icon('user')}</span>
-        <div><b>${esc(t('nexus.connectedAs', { name: u?.name || 'Nexus Mods' }))}</b><div class="muted">${esc(u ? (u.premium ? t('nexus.premium') : t('nexus.free')) : '')}</div></div>
-        <div class="grow"></div><button class="btn" data-act="disconnect">${esc(t('act.disconnect'))}</button></div>
-        <p class="muted">${esc(t('nexus.stored', { where: t('store.' + s.key_store) }))}</p>`
+        <div><b>${esc(t('nexus.signedInAs', { name: u?.name || 'Nexus Mods' }))}</b><div class="muted">${esc(u ? (u.premium ? t('nexus.premium') : t('nexus.free')) : '')}</div></div>
+        <div class="grow"></div><button class="btn" data-act="logout">${esc(t('act.signOut'))}</button></div>
+        <p class="muted">${esc(t('nexus.stored', { where: t('store.' + s.key_store) }))} <a href="${esc(s.manage_url)}">${esc(t('nexus.manage'))} ↗</a></p>`
+      : s.login ? `<p class="muted">${esc(t('nexus.waiting'))}</p>
+        <div class="actions"><button class="btn" data-act="login-cancel">${esc(t('act.cancel'))}</button></div>`
       : `<p class="muted">${esc(t('nexus.intro'))}</p>
-        <div class="field"><label for="s-key">${esc(t('nexus.keyLabel'))}</label>
-          <div class="row2"><input id="s-key" type="password" autocomplete="off" spellcheck="false" placeholder="${esc(t('nexus.keyPh'))}"><button class="btn primary" data-act="connect">${esc(t('act.connect'))}</button></div>
-          <a href="https://www.nexusmods.com/users/myaccount?tab=api">${esc(t('nexus.getKey'))} ↗</a></div>`}
+        <div class="actions"><button class="btn primary" data-act="login" ${s.oauth_ready ? '' : 'disabled'}>${icon('user')}${esc(t('act.signIn'))}</button></div>
+        <p class="muted">${esc(t(s.oauth_ready ? 'nexus.signInHint' : 'nexus.pending'))}</p>`}
     <label class="check"><input type="checkbox" data-act="nxm" ${s.nxm ? 'checked' : ''}><span>${esc(t('nexus.nxm'))}<br><small class="muted">${esc(t('nexus.nxmHint'))}</small></span></label>
     <div class="actions"><button class="btn" data-act="refresh-all">${icon('refresh')}${esc(t('nexus.refreshAll'))}</button></div>
   </section>
@@ -478,14 +480,20 @@ async function download(nid) {
 }
 
 // ---------------------------------------------------------------- events
+// Every link opens in the system browser, never inside the app (the backend also blocks any
+// other navigation). True when the event was a link.
+function openLink(e) {
+  const link = e.target.closest('a[href]');
+  if (!link || e.target.closest('[data-act]')) return false;
+  e.preventDefault();
+  if (/^https?:/i.test(link.getAttribute('href'))) call('open_url', { url: link.href }).catch(err => toast(msg(err), 'bad'));
+  return true;
+}
+document.addEventListener('auxclick', e => { if (e.button === 1) openLink(e); }); // middle click
+
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]');
-  const link = e.target.closest('a[href]');
-  if (link && !a) { // every link opens in the system browser, never inside the app
-    e.preventDefault();
-    if (/^https?:/i.test(link.getAttribute('href'))) call('open_url', { url: link.href }).catch(err => toast(msg(err), 'bad'));
-    return;
-  }
+  if (openLink(e)) return;
   if (!a) { const row = e.target.closest('.row'); if (row && !e.target.closest('.grip')) select(row.dataset.id); return; }
   const v = a.dataset.v, m = sel && modById(sel);
   switch (a.dataset.act) {
@@ -521,17 +529,21 @@ document.addEventListener('click', async e => {
       break;
     case 'refresh-all': act(() => call('refresh_all'), t('toast.refreshed')); break;
     case 'save-paths': await act(() => call('update_settings', { patch: { saved_dir: $('#s-saved').value, game_dir: $('#s-game').value } }), t('toast.saved')); renderSettings(); break;
-    case 'connect': {
-      const key = $('#s-key').value.trim();
-      if (!key) { $('#s-key').focus(); break; }
-      const user = await act(() => call('nexus_connect', { key }));
-      if (user) toast(t('toast.connected', { name: user.name }), 'ok');
+    case 'login': { // finished in the browser; the call returns when Nexus Mods sends the user back
+      S.settings.login = true;
+      renderSettings();
+      try {
+        const u = await call('nexus_login', { ok: t('oauth.pageOk'), fail: t('oauth.pageFail') });
+        toast(u?.name ? t('toast.signedIn', { name: u.name }) : t('toast.signedInNoName'), 'ok');
+      } catch (e) { if (e?.code !== 'login_cancelled') toast(msg(e), 'bad', 10000); }
+      await load();
       renderSettings();
       break;
     }
-    case 'disconnect':
-      if (await ask({ title: t('act.disconnect'), body: t('confirm.disconnect'), ok: t('act.disconnect'), danger: true })) {
-        await act(() => call('nexus_disconnect'), t('toast.disconnected'));
+    case 'login-cancel': call('nexus_login_cancel'); break;
+    case 'logout':
+      if (await ask({ title: t('act.signOut'), body: t('confirm.signOut'), ok: t('act.signOut'), danger: true })) {
+        await act(() => call('nexus_logout'), t('toast.signedOut'));
         renderSettings();
       }
       break;

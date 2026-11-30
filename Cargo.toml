@@ -1,6 +1,6 @@
 [package]
 name = "sod2-mod-manager"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 description = "State of Decay 2 mod manager with Nexus Mods integration"
 authors = ["yusuf-toktas"]
@@ -29,10 +29,15 @@ sha1_smol = "1"
 skrifa = "0.50"
 write-fonts = "0.56"
 kurbo = "0.13"
+# Sign in with Nexus Mods (OAuth 2.0 + PKCE): SHA-256 and the OS random generator, base64url,
+# URLs. All three were already in the build through ureq/rustls and tauri.
+ring = "0.17"
+base64 = "0.23"
+url = "2"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [features]
 default = ["custom-protocol"]

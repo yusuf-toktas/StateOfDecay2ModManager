@@ -36,7 +36,10 @@ fn extract_limited(archive: &Path, dest: &Path, max_total: u64) -> Res<()> {
             sevenz_rust2::Error::TotalSizeLimitExceeded { .. } | sevenz_rust2::Error::EntryLimitExceeded { .. } => Fail::Limit,
             e => Fail::Other(e.to_string()),
         }),
-        _ => external(archive, dest, max_total), // .rar has no pure Rust reader
+        // .rar has no pure Rust reader. Only real RAR data goes to the system tool: it reads many
+        // formats (tar, cpio, iso …) whose links or device entries a renamed file could carry.
+        "rar" if is_rar(archive) => external(archive, dest, max_total),
+        _ => Err(Fail::Other("not a RAR archive".into())),
     };
     match result {
         Ok(()) => Ok(()),
@@ -44,6 +47,13 @@ fn extract_limited(archive: &Path, dest: &Path, max_total: u64) -> Res<()> {
         Err(Fail::Other(e)) if e.is_empty() => Err(Msg::new("rar_tool")),
         Err(Fail::Other(e)) => Err(Msg::with("archive", json!({ "detail": e }))),
     }
+}
+
+/// RAR 1.5-4.x ("Rar!\x1a\x07\x00") or RAR 5 ("Rar!\x1a\x07\x01\x00") signature.
+fn is_rar(path: &Path) -> bool {
+    let mut head = [0u8; 8];
+    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    head[..n].starts_with(b"Rar!\x1a\x07\x00") || head[..n].starts_with(b"Rar!\x1a\x07\x01\x00")
 }
 
 /// True when `dir` holds more than `max_total` bytes or more than MAX_ENTRIES files and folders
@@ -179,6 +189,28 @@ mod tests {
         extract(&zp, &out).unwrap();
         assert!(out.join("ok/a.pak").exists());
         assert!(!dir.path().join("evil.txt").exists());
+    }
+
+    #[test]
+    fn renamed_files_never_reach_the_system_tool() {
+        // a zip (or tar, iso …) renamed to .rar is refused before any extractor runs
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("mod.rar");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&fake).unwrap());
+        z.start_file("a.pak", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"a").unwrap();
+        z.finish().unwrap();
+        let out = dir.path().join("out");
+        assert_eq!(extract(&fake, &out).unwrap_err().args["detail"], "not a RAR archive");
+        assert!(!out.join("a.pak").exists());
+        std::fs::write(&fake, b"Rar!\x1a\x07\x01\x00rest").unwrap();
+        assert!(is_rar(&fake));
+        std::fs::write(&fake, b"Rar").unwrap();
+        assert!(!is_rar(&fake));
+        // unknown extensions are refused too
+        let other = dir.path().join("mod.tar");
+        std::fs::write(&other, b"x").unwrap();
+        assert!(extract(&other, &out).is_err());
     }
 
     #[test]

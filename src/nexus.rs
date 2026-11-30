@@ -1,5 +1,5 @@
-//! Nexus Mods: GraphQL v2 for public mod info (no key needed) and REST v1 for the
-//! account and downloads (personal API key).
+//! Nexus Mods: GraphQL v2 for public mod info (no sign-in needed) and REST v1 for the
+//! account and downloads (OAuth access token of the signed-in user, see oauth.rs).
 
 use crate::store::{Msg, Res};
 use serde_json::{json, Value};
@@ -17,7 +17,7 @@ const MOD_FIELDS: &str = "modId name summary description version author pictureU
                           updatedAt createdAt modCategory { name } uploader { name }";
 const CARD_FIELDS: &str = "modId name summary version author thumbnailUrl pictureUrl endorsements downloads updatedAt modCategory { name }";
 
-fn agent(timeout_secs: Option<u64>) -> ureq::Agent {
+pub(crate) fn agent(timeout_secs: Option<u64>) -> ureq::Agent {
     ureq::Agent::config_builder()
         .user_agent(format!("{APP}/{VERSION}"))
         .timeout_connect(Some(Duration::from_secs(20)))
@@ -26,9 +26,9 @@ fn agent(timeout_secs: Option<u64>) -> ureq::Agent {
         .into()
 }
 
-fn map_err(e: ureq::Error) -> Msg {
+pub(crate) fn map_err(e: ureq::Error) -> Msg {
     match e {
-        ureq::Error::StatusCode(401) => Msg::new("nexus_key"),
+        ureq::Error::StatusCode(401) => Msg::new("nexus_auth"),
         ureq::Error::StatusCode(403) => Msg::new("nexus_forbidden"),
         ureq::Error::StatusCode(404) => Msg::new("nexus_404"),
         ureq::Error::StatusCode(429) => Msg::new("nexus_rate"),
@@ -37,10 +37,12 @@ fn map_err(e: ureq::Error) -> Msg {
     }
 }
 
-fn get_json(url: &str, key: &str) -> Res<Value> {
+/// GET a REST v1 endpoint as the signed-in user. Only called with api.nexusmods.com URLs,
+/// so the token never goes anywhere else.
+fn get_json(url: &str, token: &str) -> Res<Value> {
     let mut resp = agent(Some(30))
         .get(url)
-        .header("apikey", key)
+        .header("Authorization", format!("Bearer {token}"))
         .header("Application-Name", APP)
         .header("Application-Version", VERSION)
         .call()
@@ -101,16 +103,16 @@ pub fn search(text: &str, sort: &str, offset: u64) -> Res<Value> {
     Ok(gql(&q, vars)?["mods"].clone())
 }
 
-/// Account name, Premium status and avatar; fails with `nexus_key` for a bad key.
-pub fn validate(key: &str) -> Res<Value> {
-    let v = get_json(&format!("{V1}/users/validate.json"), key)?;
+/// Account name, Premium status and avatar of the signed-in user.
+pub fn validate(token: &str) -> Res<Value> {
+    let v = get_json(&format!("{V1}/users/validate.json"), token)?;
     Ok(json!({ "name": v["name"], "premium": v["is_premium"].as_bool().unwrap_or(false), "avatar": v["profile_url"] }))
 }
 
 pub struct Nxm {
     pub mod_id: u64,
     pub file_id: u64,
-    pub auth: Option<(String, String)>, // key + expires from the website (free accounts)
+    pub auth: Option<(String, String)>, // download key + expires from the website (free accounts)
 }
 
 pub fn is_ours(url: &str) -> bool {
@@ -140,14 +142,14 @@ pub fn parse_nxm(url: &str) -> Res<Nxm> {
     Ok(Nxm { mod_id, file_id, auth })
 }
 
-pub fn file_info(key: &str, mod_id: u64, file_id: u64) -> Res<Value> {
-    get_json(&format!("{V1}/games/{GAME}/mods/{mod_id}/files/{file_id}.json"), key)
+pub fn file_info(token: &str, mod_id: u64, file_id: u64) -> Res<Value> {
+    get_json(&format!("{V1}/games/{GAME}/mods/{mod_id}/files/{file_id}.json"), token)
 }
 
 /// The file a one-click download should take: the primary file, or the only MAIN file.
 /// None when the author offers several main files to choose from.
-pub fn main_file(key: &str, mod_id: u64) -> Res<Option<u64>> {
-    let v = get_json(&format!("{V1}/games/{GAME}/mods/{mod_id}/files.json?category=main"), key)?;
+pub fn main_file(token: &str, mod_id: u64) -> Res<Option<u64>> {
+    let v = get_json(&format!("{V1}/games/{GAME}/mods/{mod_id}/files.json?category=main"), token)?;
     let files = v["files"].as_array().cloned().unwrap_or_default();
     if let Some(p) = files.iter().find(|f| f["is_primary"].as_bool() == Some(true)) {
         return Ok(p["file_id"].as_u64());
@@ -156,12 +158,12 @@ pub fn main_file(key: &str, mod_id: u64) -> Res<Option<u64>> {
     Ok(if mains.len() == 1 { mains[0]["file_id"].as_u64() } else { None })
 }
 
-pub fn download_links(key: &str, mod_id: u64, file_id: u64, auth: Option<&(String, String)>) -> Res<Vec<String>> {
+pub fn download_links(token: &str, mod_id: u64, file_id: u64, auth: Option<&(String, String)>) -> Res<Vec<String>> {
     let mut url = format!("{V1}/games/{GAME}/mods/{mod_id}/files/{file_id}/download_link.json");
     if let Some((k, e)) = auth {
         url.push_str(&format!("?key={k}&expires={e}"));
     }
-    let v = get_json(&url, key)?;
+    let v = get_json(&url, token)?;
     Ok(v.as_array().into_iter().flatten().filter_map(|l| l["URI"].as_str().map(String::from)).collect())
 }
 
@@ -223,6 +225,13 @@ mod tests {
         assert_eq!(parse_nxm("nxm://skyrimspecialedition/mods/1/files/2").err(), Some(Msg::new("nxm_other")));
         assert!(parse_nxm("nxm://stateofdecay2/mods/x/files/2").is_err());
         assert!(parse_nxm("nxm://stateofdecay2/mods/1/files/2?key=a\"b&expires=1").unwrap().auth.is_none());
+    }
+
+    #[test]
+    fn errors() {
+        assert_eq!(map_err(ureq::Error::StatusCode(401)).code, "nexus_auth"); // token rejected: refresh / sign in again
+        assert_eq!(map_err(ureq::Error::StatusCode(429)).code, "nexus_rate");
+        assert_eq!(map_err(ureq::Error::StatusCode(502)).args["code"], 502);
     }
 
     #[test]

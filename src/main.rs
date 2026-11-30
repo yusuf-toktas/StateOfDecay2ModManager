@@ -4,6 +4,7 @@ mod archive;
 mod font;
 mod fontpatch;
 mod nexus;
+mod oauth;
 mod pak;
 mod platform;
 mod store;
@@ -206,16 +207,40 @@ fn discover(s: State<'_, Shared>, q: String, sort: String, offset: u64) -> Res<V
     store::discover(&s, &q, &sort, offset)
 }
 
+/// "Sign in with Nexus Mods": opens the Nexus Mods page in the browser and waits until the
+/// user has allowed (or refused) access there. `ok` / `fail` are shown in the browser tab.
 #[tauri::command(async)]
-fn nexus_connect(app: AppHandle, s: State<'_, Shared>, key: String) -> Res<Value> {
-    let r = store::connect(&s, &key);
+fn nexus_login(app: AppHandle, s: State<'_, Shared>, ok: String, fail: String) -> Res<Value> {
+    let r = (|| {
+        let open = |url: &str| {
+            changed(&app); // the UI shows "waiting for the browser"
+            platform::open_url(url)
+        };
+        let session = oauth::login(&oauth::Server::nexus(), &open, (&ok, &fail))?;
+        let data = lock(&s).data.clone();
+        if let Err(e) = platform::secret_set(&data, &session.refresh) {
+            oauth::revoke(&oauth::Server::nexus(), &session); // not kept: don't leave a live grant behind
+            return Err(e);
+        }
+        let user = nexus::validate(&session.access).ok(); // offline right now: the name comes on the next start
+        let mut st = lock(&s);
+        st.session = Some(session);
+        st.nexus_user = user.clone();
+        st.rev += 1;
+        Ok(user.unwrap_or(json!({})))
+    })();
     changed(&app);
     r
 }
 
 #[tauri::command(async)]
-fn nexus_disconnect(app: AppHandle, s: State<'_, Shared>) {
-    store::disconnect(&s);
+fn nexus_login_cancel() {
+    oauth::cancel();
+}
+
+#[tauri::command(async)]
+fn nexus_logout(app: AppHandle, s: State<'_, Shared>) {
+    oauth::logout(&s);
     changed(&app);
 }
 
@@ -225,19 +250,18 @@ fn nexus_disconnect(app: AppHandle, s: State<'_, Shared>) {
 fn download_mod(app: AppHandle, s: State<'_, Shared>, nid: u64) -> Res<Value> {
     let premium = {
         let st = lock(&s);
-        st.api_key.is_some() && st.nexus_user.as_ref().and_then(|u| u["premium"].as_bool()) == Some(true)
+        st.session.is_some() && st.nexus_user.as_ref().and_then(|u| u["premium"].as_bool()) == Some(true)
     };
     let page = format!("https://www.nexusmods.com/{}/mods/{nid}?tab=files", nexus::GAME);
     if !premium {
-        platform::open(&page)?;
+        platform::open_url(&page)?;
         return Ok(json!({ "opened": true }));
     }
     spawn_task(&app, s.inner().clone(), move |shared, task, notify| {
-        let key = lock(shared).api_key.clone().ok_or_else(|| Msg::new("need_key"))?;
-        match nexus::main_file(&key, nid)? {
+        match store::with_token(shared, |t| nexus::main_file(t, nid))? {
             Some(file_id) => store::fetch_install(shared, task, nid, file_id, None, notify),
             None => {
-                let _ = platform::open(&page);
+                let _ = platform::open_url(&page);
                 Err(Msg::new("no_main_file"))
             }
         }
@@ -247,10 +271,7 @@ fn download_mod(app: AppHandle, s: State<'_, Shared>, nid: u64) -> Res<Value> {
 
 #[tauri::command(async)]
 fn open_url(url: String) -> Res<()> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err(Msg::new("bad_url"));
-    }
-    platform::open(&url)
+    platform::open_url(&url)
 }
 
 #[tauri::command(async)]
@@ -259,10 +280,7 @@ fn open_dir(s: State<'_, Shared>, which: String) -> Res<()> {
     if ours {
         std::fs::create_dir_all(&path)?;
     }
-    if !path.is_dir() {
-        return Err(Msg::with("folder_missing", json!({ "path": path })));
-    }
-    platform::open(&path.to_string_lossy())
+    platform::open_folder(&path)
 }
 
 #[tauri::command(async)]
@@ -290,13 +308,20 @@ fn build_font_patch(app: AppHandle, s: State<'_, Shared>) {
 fn startup(app: AppHandle, nxm: Option<String>) {
     let shared = app.state::<Shared>().inner().clone();
     let data = lock(&shared).data.clone();
-    if let Some(key) = platform::secret_get(&data) {
-        lock(&shared).api_key = Some(key.clone());
+    // personal API keys are no longer used (Nexus Mods asked apps to use OAuth): delete it
+    if platform::legacy_secret_delete(&data) {
+        lock(&shared).notice = Some(Msg::new("notice.legacyKey"));
+    }
+    if let Some(refresh) = platform::secret_get(&data).filter(|_| oauth::configured()) {
+        lock(&shared).session = Some(oauth::Session::restored(refresh));
         changed(&app);
-        if let Ok(user) = nexus::validate(&key) {
-            lock(&shared).nexus_user = Some(user);
+        match oauth::access_token(&shared).and_then(|t| nexus::validate(&t)) {
+            Ok(user) => lock(&shared).nexus_user = Some(user),
+            Err(e) if e.code == "session_expired" => lock(&shared).notice = Some(e),
+            Err(_) => {} // offline: the stored sign-in stays and is used later
         }
     }
+    changed(&app);
     let _ = lock(&shared).deploy(false); // repairs files removed or changed by hand
     changed(&app);
     if let Some(url) = nxm {
@@ -326,10 +351,40 @@ fn cli(args: &[String]) -> bool {
         let _ = st.deploy(true);
         if has("--delete-data") {
             platform::secret_delete(&st.data);
+            platform::legacy_secret_delete(&st.data);
             let _ = std::fs::remove_dir_all(&st.data);
         }
     }
     true
+}
+
+/// The main window. Its webview may only show the app's own pages: any other navigation or
+/// new window (a link opened with the middle button or the context menu, say) goes to the
+/// system browser instead, and only for http(s) links.
+fn main_window(app: &tauri::App) -> tauri::Result<()> {
+    let external = |url: &tauri::Url| {
+        if platform::web_url(url.as_str()).is_some() {
+            let _ = platform::open_url(url.as_str());
+        }
+    };
+    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+        .title("SoD2 Mod Manager")
+        .inner_size(1360.0, 860.0)
+        .min_inner_size(900.0, 600.0)
+        .center()
+        .on_navigation(move |url| {
+            let ours = platform::is_app_url(url);
+            if !ours {
+                external(url);
+            }
+            ours
+        })
+        .on_new_window(move |url, _| {
+            external(&url);
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .build()?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -411,8 +466,9 @@ fn main() {
             link_mod,
             refresh_all,
             discover,
-            nexus_connect,
-            nexus_disconnect,
+            nexus_login,
+            nexus_login_cancel,
+            nexus_logout,
             download_mod,
             open_url,
             open_dir,
@@ -420,6 +476,7 @@ fn main() {
             build_font_patch,
         ])
         .setup(move |app| {
+            main_window(app)?;
             let handle = app.handle().clone();
             std::thread::spawn(move || startup(handle, nxm));
             Ok(())

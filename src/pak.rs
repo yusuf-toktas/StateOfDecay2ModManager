@@ -37,9 +37,15 @@ pub fn list_files(path: &Path) -> Result<Vec<String>, String> {
     Ok(entries(path)?.into_iter().map(|e| e.path).collect())
 }
 
+/// Larger entries are refused: a damaged index can't make us allocate gigabytes.
+const MAX_ENTRY: u64 = 1 << 30;
+
 /// The data of one file, decompressed (LZ4 like the game's own paks, or zlib).
 pub fn read(pak: &Path, e: &Entry) -> Result<Vec<u8>, String> {
     let io = |e: std::io::Error| e.to_string();
+    if e.size > MAX_ENTRY || e.uncompressed > MAX_ENTRY || e.blocks.iter().any(|b| b.1.saturating_sub(b.0) > MAX_ENTRY) {
+        return Err(format!("{}: entry too large", e.path));
+    }
     let mut f = File::open(pak).map_err(io)?;
     if e.compression == 0 {
         let mut out = vec![0u8; usize::try_from(e.size).map_err(|_| "entry too large")?];
@@ -101,7 +107,12 @@ pub fn write(path: &Path, mount: &str, files: &[(String, Vec<u8>)]) -> std::io::
     out.extend_from_slice(&index_offset.to_le_bytes());
     out.extend_from_slice(&(index.len() as i64).to_le_bytes());
     out.extend_from_slice(&index_hash);
-    std::fs::write(path, out)
+    // written next to the target, then renamed: the game never sees a half-written pak
+    let tmp = path.with_extension("pak.tmp");
+    std::fs::write(&tmp, out)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// Every file in a pak index with its location and compression.
@@ -234,6 +245,11 @@ mod tests {
         assert_eq!(list_files(&p).unwrap(), ["StateOfDecay2/Content/A/B.uasset", "StateOfDecay2/Content/A/B.uexp"]);
         std::fs::write(&p, b"not a pak").unwrap();
         assert!(list_files(&p).is_err());
+        // a damaged index can't ask for huge allocations
+        let huge = Entry { path: "x".into(), offset: 0, size: 1 << 40, uncompressed: 1 << 40, compression: 0, blocks: vec![], block_size: 0 };
+        assert!(read(&p, &huge).unwrap_err().contains("too large"));
+        let blocks = Entry { compression: 4, size: 10, uncompressed: 10, blocks: vec![(0, u64::MAX)], ..huge };
+        assert!(read(&p, &blocks).unwrap_err().contains("too large"));
     }
 
     #[test]
@@ -247,6 +263,7 @@ mod tests {
         for (e, (_, data)) in es.iter().zip(&files) {
             assert_eq!(&read(&p, e).unwrap(), data);
         }
+        assert!(!p.with_extension("pak.tmp").exists());
         let raw = std::fs::read(&p).unwrap();
         assert_eq!(&raw[raw.len() - 44..raw.len() - 40], &MAGIC); // v3 footer, 44 bytes
         assert_eq!(u32::from_le_bytes(raw[raw.len() - 40..raw.len() - 36].try_into().unwrap()), SOD2_VERSION);
