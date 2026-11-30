@@ -15,6 +15,7 @@ Een modmanager voor **State of Decay 2** op Windows en Linux. Installeer mods do
 - **Nexus Mods**: afbeeldingen, beschrijvingen, categorieën, updatemeldingen en het tabblad Ontdekken werken zonder account. Koppel je account om met één klik te downloaden en bij te werken.
 - **Veilig ontworpen**: mods blijven in de bibliotheek van de manager en worden met hardlinks aan het spel gekoppeld. Bestanden die de manager niet heeft geplaatst, worden nooit verwijderd; alles wat overschreven moet worden, krijgt eerst een back-up.
 - **16 talen**, automatisch gekozen op basis van je systeem, met een licht, donker of systeemthema.
+- **Lettertypepatch voor meer talen**: de lettertypen van het spel missen de Turkse letters ğ ş ı İ en de meeste andere letters met accenten. *Instellingen → Taalondersteuning* voegt heel Latijn Uitgebreid-A (Turks, Pools, Tsjechisch, Roemeens, Hongaars, Kroatisch en meer) toe aan de eigen lettertypen van het spel, in de stijl van elk lettertype, en installeert het als mod die je kunt uitschakelen. De patch wordt gemaakt uit je eigen spelbestanden, dus er worden geen lettertypebestanden verspreid.
 
 ![Ontdekken, licht thema](screenshots/discover-light.png)
 
@@ -53,6 +54,7 @@ Pak-mods worden geplaatst als `Saved/Paks/NNN-naam_P.pak` (NNN is de positie in 
 
 - Mods die een *integration pak* nodig hebben (bijvoorbeeld WWCC), hebben nog steeds de [State of Decay 2 Mod Manager van Heilos](https://www.nexusmods.com/stateofdecay2/mods/96) nodig om die te maken.
 - De regel voor de laadvolgorde volgt de pak-prioriteit van Unreal Engine 4; aangenomen wordt dat losse cooked-bestanden winnen van paks.
+- De lettertypepatch voegt alleen letters toe voor talen met het Latijnse schrift; hij vertaalt het spel niet. Maak hem opnieuw na een game-update.
 
 ## Bouwen vanuit de broncode
 

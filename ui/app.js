@@ -30,6 +30,7 @@ const ICONS = {
   folder: '<path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.5l2 2H19a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   power: '<path d="M12 4v8"/><path d="M7 6.5a7 7 0 1 0 10 0"/>',
+  type: '<path d="M5 20l7-15 7 15M8.3 14h7.4"/><path d="M11 3.5l2.5-1.5"/>',
 };
 const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 const fillIcons = (root = document) => $$('i[data-icon]', root).forEach(el => { el.outerHTML = icon(el.dataset.icon, el.className); });
@@ -378,6 +379,10 @@ function renderSettings() {
       <span class="muted">${esc(t('set.gameHint'))}</span></div>
     <button class="btn primary" data-act="save-paths">${esc(t('act.save'))}</button>
   </section>
+  <section class="panel"><h3>${esc(t('set.fonts'))}</h3>
+    <p class="muted">${esc(t('fonts.intro'))}</p>
+    <div class="actions"><button class="btn" data-act="fonts" ${s.game_ok ? '' : 'disabled'}>${icon('type')}${esc(t('fonts.build'))}</button><span class="muted">${esc(t('fonts.hint'))}</span></div>
+  </section>
   <section class="panel"><h3>${esc(t('set.maintenance'))}</h3>
     <div class="field"><div class="actions"><button class="btn" data-act="redeploy">${icon('refresh')}${esc(t('act.redeploy'))}</button><span class="muted">${esc(t('set.redeployHint'))}</span></div></div>
     <div class="field"><div class="actions"><button class="btn danger" data-act="purge">${icon('trash')}${esc(t('act.purge'))}</button><span class="muted">${esc(t('set.purgeHint'))}</span></div></div>
@@ -510,6 +515,7 @@ document.addEventListener('click', async e => {
       break;
     case 'open-dir': call('open_dir', { which: v }).catch(err => toast(msg(err), 'bad')); break;
     case 'redeploy': act(() => call('redeploy'), t('toast.redeployed')); break;
+    case 'fonts': act(() => call('build_font_patch')); break; // progress and result arrive as a task
     case 'purge':
       if (await ask({ title: t('act.purge'), body: t('confirm.purge'), ok: t('act.purge'), danger: true })) act(() => call('purge'), t('toast.purged'));
       break;

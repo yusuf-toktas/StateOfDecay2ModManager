@@ -15,6 +15,7 @@ Un gestionnaire de mods pour **State of Decay 2** sous Windows et Linux. Install
 - **Nexus Mods** : images, descriptions, catégories, badges de mise à jour et onglet Découvrir fonctionnent sans compte. Connectez votre compte pour télécharger et mettre à jour en un clic.
 - **Sûr par conception** : les mods restent dans la bibliothèque du gestionnaire et sont liés au jeu par des liens physiques. Les fichiers que le gestionnaire n'a pas placés ne sont jamais supprimés ; tout fichier à écraser est d'abord sauvegardé.
 - **16 langues**, choisies automatiquement selon votre système, avec thème clair, sombre ou système.
+- **Correctif de polices pour d'autres langues** : les polices du jeu n'ont pas les lettres turques ğ ş ı İ ni la plupart des autres lettres accentuées. *Paramètres → Prise en charge des langues* ajoute tout le latin étendu A (turc, polonais, tchèque, roumain, hongrois, croate et plus) aux polices du jeu, dans le style de chacune, et l'installe comme un mod que vous pouvez désactiver. Il est créé à partir de vos propres fichiers de jeu : aucun fichier de police n'est distribué.
 
 ![Découvrir, thème clair](screenshots/discover-light.png)
 
@@ -53,6 +54,7 @@ Les mods pak sont placés sous la forme `Saved/Paks/NNN-nom_P.pak` (NNN = positi
 
 - Les mods qui nécessitent un *integration pak* (par exemple WWCC) ont toujours besoin du [State of Decay 2 Mod Manager de Heilos](https://www.nexusmods.com/stateofdecay2/mods/96) pour le créer.
 - La règle d'ordre de chargement suit la priorité des paks d'Unreal Engine 4 ; on suppose que les fichiers cooked libres passent devant les paks.
+- Le correctif de polices n'ajoute des lettres que pour les langues à écriture latine ; il ne traduit pas le jeu. Recréez-le après une mise à jour du jeu.
 
 ## Compiler depuis les sources
 

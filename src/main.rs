@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod archive;
+mod font;
+mod fontpatch;
 mod nexus;
 mod pak;
 mod platform;
@@ -269,6 +271,20 @@ fn launch_game(s: State<'_, Shared>) -> Res<()> {
     platform::launch(&dir)
 }
 
+/// Builds the font patch from the game's own fonts and installs it as a mod (see fontpatch.rs).
+#[tauri::command(async)]
+fn build_font_patch(app: AppHandle, s: State<'_, Shared>) {
+    spawn_task(&app, s.inner().clone(), |shared, task, notify| {
+        lock(shared).task_set(task, |t| t.label = Msg::new("task.fonts"));
+        notify();
+        let paks = Path::new(&lock(shared).settings.game_dir).join("StateOfDecay2").join("Content").join("Paks");
+        let tmp = tempfile::tempdir()?;
+        let out = tmp.path().join(fontpatch::FILE);
+        fontpatch::build(&paks, &out)?;
+        store::install(shared, &out, fontpatch::FILE, Hint::default())
+    });
+}
+
 // ---------------------------------------------------------------- startup
 
 fn startup(app: AppHandle, nxm: Option<String>) {
@@ -401,6 +417,7 @@ fn main() {
             open_url,
             open_dir,
             launch_game,
+            build_font_patch,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

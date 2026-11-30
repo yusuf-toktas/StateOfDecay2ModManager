@@ -15,6 +15,7 @@ Správce modů pro **State of Decay 2** ve Windows a Linuxu. Instalujte mody př
 - **Nexus Mods**: obrázky, popisy, kategorie, upozornění na aktualizace a karta „Objevovat“ fungují bez účtu. Připojte účet a stahujte i aktualizujte jedním kliknutím.
 - **Bezpečnost**: mody zůstávají v knihovně správce a do hry se propojují pevnými odkazy. Soubory, které správce neumístil, se nikdy nemažou; vše, co je potřeba přepsat, se nejdříve zálohuje.
 - **16 jazyků** vybíraných automaticky podle systému, se světlým, tmavým nebo systémovým motivem.
+- **Záplata písem pro další jazyky**: písmům hry chybí turecká písmena ğ ş ı İ a většina dalších písmen s diakritikou. *Nastavení → Podpora jazyků* přidá do vlastních písem hry celou rozšířenou latinku A (turečtina, polština, čeština, rumunština, maďarština, chorvatština a další) ve stylu každého písma a nainstaluje ji jako mod, který můžete vypnout. Záplata vzniká z vašich vlastních herních souborů, takže se žádné soubory písem nešíří.
 
 ![Objevovat, světlý motiv](screenshots/discover-light.png)
 
@@ -53,6 +54,7 @@ Mody pak se umisťují jako `Saved/Paks/NNN-nazev_P.pak` (NNN je pozice v seznam
 
 - Mody, které potřebují *integration pak* (například WWCC), k jeho vytvoření stále vyžadují [State of Decay 2 Mod Manager od Heilose](https://www.nexusmods.com/stateofdecay2/mods/96).
 - Pravidlo pořadí načítání vychází z priority paků v Unreal Engine 4; předpokládá se, že volné soubory cooked mají přednost před paky.
+- Záplata písem přidává písmena jen pro jazyky psané latinkou; hru nepřekládá. Po aktualizaci hry ji vytvořte znovu.
 
 ## Sestavení ze zdrojového kódu
 

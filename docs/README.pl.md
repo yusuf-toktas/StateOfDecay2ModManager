@@ -15,6 +15,7 @@ Menedżer modów do **State of Decay 2** dla Windows i Linuksa. Instaluj mody me
 - **Nexus Mods**: obrazy, opisy, kategorie, oznaczenia aktualizacji i karta „Odkrywaj” działają bez konta. Połącz konto, aby pobierać i aktualizować jednym kliknięciem.
 - **Bezpieczeństwo**: mody zostają w bibliotece menedżera i są dowiązywane do gry dowiązaniami twardymi. Pliki, których menedżer nie umieścił, nigdy nie są usuwane; wszystko, co trzeba nadpisać, najpierw trafia do kopii zapasowej.
 - **16 języków** wybieranych automatycznie według systemu, z motywem jasnym, ciemnym lub systemowym.
+- **Łatka czcionek dla kolejnych języków**: w czcionkach gry brakuje tureckich liter ğ ş ı İ i większości innych liter ze znakami diakrytycznymi. *Ustawienia → Obsługa języków* dodaje do czcionek gry cały zakres Latin Extended-A (turecki, polski, czeski, rumuński, węgierski, chorwacki i inne) w stylu każdej czcionki i instaluje go jako mod, który można wyłączyć. Łatka jest tworzona z plików gry na tym komputerze, więc żadne pliki czcionek nie są rozpowszechniane.
 
 ![Odkrywaj, jasny motyw](screenshots/discover-light.png)
 
@@ -53,6 +54,7 @@ Mody pak są umieszczane jako `Saved/Paks/NNN-nazwa_P.pak` (NNN to pozycja na li
 
 - Mody wymagające *integration pak* (np. WWCC) nadal potrzebują [State of Decay 2 Mod Manager od Heilosa](https://www.nexusmods.com/stateofdecay2/mods/96), aby go utworzyć.
 - Reguła kolejności wczytywania opiera się na priorytecie paków w Unreal Engine 4; zakłada się, że luźne pliki cooked wygrywają z pakami.
+- Łatka czcionek dodaje litery tylko dla języków zapisywanych alfabetem łacińskim; nie tłumaczy gry. Po aktualizacji gry utwórz ją ponownie.
 
 ## Budowanie ze źródeł
 

@@ -15,6 +15,7 @@ Um gerenciador de mods para **State of Decay 2** no Windows e no Linux. Instale 
 - **Nexus Mods**: imagens, descrições, categorias, avisos de atualização e a aba Descobrir funcionam sem conta. Conecte sua conta para baixar e atualizar com um clique.
 - **Seguro por padrão**: os mods ficam na biblioteca do gerenciador e são ligados ao jogo com hardlinks. Arquivos que o gerenciador não colocou nunca são excluídos; tudo o que precisar ser sobrescrito recebe backup antes.
 - **16 idiomas**, escolhidos automaticamente pelo sistema, com tema claro, escuro ou do sistema.
+- **Patch de fontes para mais idiomas**: as fontes do jogo não têm as letras turcas ğ ş ı İ nem a maioria das outras letras acentuadas. *Configurações → Suporte a idiomas* adiciona todo o latim estendido A (turco, polonês, tcheco, romeno, húngaro, croata e outros) às fontes do próprio jogo, no estilo de cada uma, e o instala como um mod que você pode desativar. Ele é criado a partir dos seus próprios arquivos do jogo, então nenhum arquivo de fonte é distribuído.
 
 ![Descobrir, tema claro](screenshots/discover-light.png)
 
@@ -53,6 +54,7 @@ Mods pak são colocados como `Saved/Paks/NNN-nome_P.pak` (NNN é a posição na 
 
 - Mods que precisam de um *integration pak* (por exemplo, WWCC) ainda precisam do [State of Decay 2 Mod Manager do Heilos](https://www.nexusmods.com/stateofdecay2/mods/96) para criá-lo.
 - A regra de ordem de carregamento segue a prioridade de paks da Unreal Engine 4; presume-se que arquivos cooked soltos vencem os paks.
+- O patch de fontes só adiciona letras para idiomas de escrita latina; ele não traduz o jogo. Crie de novo depois de uma atualização do jogo.
 
 ## Compilar a partir do código-fonte
 

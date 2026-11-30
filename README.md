@@ -15,6 +15,7 @@ A desktop mod manager for **State of Decay 2** on Windows and Linux. Install mod
 - **Nexus Mods**: pictures, descriptions, categories, update badges and a Discover tab work without an account. Connect your account for one-click downloads and updates.
 - **Safe by design**: mods stay in the manager's library and are hardlinked into the game. Files the manager didn't place are never deleted; anything that has to be overwritten is backed up first.
 - **16 languages**, picked automatically from your system, with a light, dark or system theme.
+- **Font patch for more languages**: the game's fonts lack Turkish ğ ş ı İ and most other accented letters. *Settings → Language support* adds all of Latin Extended-A (Turkish, Polish, Czech, Romanian, Hungarian, Croatian and more) to the game's own fonts, drawn in each font's style, and installs it as a mod you can turn off. It is built from your own game files, so no font files are passed around.
 
 ![Discover, light theme](docs/screenshots/discover-light.png)
 
@@ -53,6 +54,7 @@ Pak mods are deployed as `Saved/Paks/NNN-name_P.pak` (NNN is the position in the
 
 - Mods that need an *integration pak* (for example WWCC) still need [Heilos' State of Decay 2 Mod Manager](https://www.nexusmods.com/stateofdecay2/mods/96) to build it.
 - The load-order rule follows Unreal Engine 4's pak priority; loose cooked files are assumed to win over paks.
+- The font patch only adds letters for Latin-script languages; it doesn't translate the game. Build it again after a game update.
 
 ## Building from source
 

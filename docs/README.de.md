@@ -15,6 +15,7 @@ Ein Mod-Manager für **State of Decay 2** unter Windows und Linux. Mods per Drag
 - **Nexus Mods**: Bilder, Beschreibungen, Kategorien, Update-Hinweise und der Tab „Entdecken“ funktionieren ohne Konto. Mit verbundenem Konto gibt es Downloads und Updates per Klick.
 - **Sicher**: Mods bleiben in der Bibliothek des Managers und werden per Hardlink ins Spiel eingebunden. Dateien, die der Manager nicht abgelegt hat, werden nie gelöscht; alles, was überschrieben werden muss, wird vorher gesichert.
 - **16 Sprachen**, automatisch passend zum System gewählt, mit hellem, dunklem oder System-Design.
+- **Schrift-Patch für weitere Sprachen**: Den Schriften des Spiels fehlen die türkischen Buchstaben ğ ş ı İ und die meisten anderen Buchstaben mit Akzenten. *Einstellungen → Sprachunterstützung* ergänzt die spieleigenen Schriften um das ganze Lateinisch Erweitert-A (Türkisch, Polnisch, Tschechisch, Rumänisch, Ungarisch, Kroatisch und mehr), jeweils im Stil der Schrift, und installiert es als Mod, den du abschalten kannst. Der Patch entsteht aus deinen eigenen Spieldateien, es werden also keine Schriftdateien weitergegeben.
 
 ![Entdecken, helles Design](screenshots/discover-light.png)
 
@@ -53,6 +54,7 @@ Pak-Mods werden als `Saved/Paks/NNN-name_P.pak` (NNN = Position in der Liste) ab
 
 - Mods, die ein *Integration Pak* brauchen (zum Beispiel WWCC), benötigen zum Erstellen weiterhin [Heilos' State of Decay 2 Mod Manager](https://www.nexusmods.com/stateofdecay2/mods/96).
 - Die Regel für die Ladereihenfolge folgt der Pak-Priorität der Unreal Engine 4; lose Cooked-Dateien gelten als stärker als Paks.
+- Der Schrift-Patch ergänzt nur Buchstaben für Sprachen mit lateinischer Schrift; er übersetzt das Spiel nicht. Erstelle ihn nach einem Spielupdate neu.
 
 ## Aus dem Quellcode bauen
 

@@ -15,6 +15,7 @@ Windows ve Linux için bir **State of Decay 2** mod yöneticisi. Modları sürü
 - **Nexus Mods**: görseller, açıklamalar, kategoriler, güncelleme rozetleri ve Keşfet sekmesi hesap olmadan çalışır. Tek tıkla indirme ve güncelleme için hesabınızı bağlayın.
 - **Güvenli tasarım**: modlar yöneticinin kütüphanesinde kalır ve oyuna hardlink olarak bağlanır. Yöneticinin koymadığı dosyalar asla silinmez; üzerine yazılması gereken her dosya önce yedeklenir.
 - Sisteminize göre otomatik seçilen **16 dil**; açık, koyu veya sistem teması.
+- **Daha fazla dil için font yaması**: Oyunun fontlarında Türkçe ğ ş ı İ ve diğer aksanlı harflerin çoğu yok. *Ayarlar → Dil desteği*, Latin Genişletilmiş-A'nın tamamını (Türkçe, Lehçe, Çekçe, Rumence, Macarca, Hırvatça ve diğerleri) oyunun kendi fontlarına, her fontun kendi stilinde ekler ve kapatabileceğiniz bir mod olarak kurar. Yama sizin oyun dosyalarınızdan oluşturulur; hiçbir font dosyası dağıtılmaz.
 
 ![Keşfet, açık tema](screenshots/discover-light.png)
 
@@ -53,6 +54,7 @@ Pak modları `Saved/Paks/NNN-ad_P.pak` (NNN listedeki sıra) olarak, cooked modl
 
 - *Entegrasyon pak'ı* isteyen modlar (ör. WWCC) için bu pak'ı oluşturmak üzere hâlâ [Heilos'un State of Decay 2 Mod Manager'ı](https://www.nexusmods.com/stateofdecay2/mods/96) gerekir.
 - Yük sırası kuralı Unreal Engine 4'ün pak önceliğini izler; gevşek cooked dosyaların pak'ları ezdiği varsayılır.
+- Font yaması yalnızca Latin alfabeli diller için harf ekler; oyunu çevirmez. Oyun güncellendikten sonra yeniden oluşturun.
 
 ## Kaynaktan derleme
 

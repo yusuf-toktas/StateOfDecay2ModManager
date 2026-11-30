@@ -1,6 +1,6 @@
 [package]
 name = "sod2-mod-manager"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 description = "State of Decay 2 mod manager with Nexus Mods integration"
 authors = ["yusuf-toktas"]
@@ -22,6 +22,13 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["util", "bzip2", "ppmd", "deflate"] }
 tempfile = "3"
 dirs = "7"
+# font patch: game paks (LZ4), font bulk data (zlib), font editing
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-decode"] }
+flate2 = "1"
+sha1_smol = "1"
+skrifa = "0.50"
+write-fonts = "0.56"
+kurbo = "0.13"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
