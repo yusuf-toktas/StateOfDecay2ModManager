@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SoD2 Mod Manager</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><path d="M16 7l9.5 5.2L16 17.4 6.5 12.2z" fill="var(--accent-ink)"/><path d="M6.5 16.6L16 21.8l9.5-5.2M6.5 21L16 26.2 25.5 21" fill="none" stroke="var(--accent-ink)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/></svg>
+      <span data-i18n="app.name">SoD2 Mod Manager</span>
+    </div>
+    <nav class="nav" aria-label="Sections">
+      <button data-act="tab" data-v="mods" aria-current="page"><i data-icon="layers"></i><span data-i18n="nav.mods"></span><span class="count" id="nav-count"></span></button>
+      <button data-act="tab" data-v="discover"><i data-icon="compass"></i><span data-i18n="nav.discover"></span></button>
+      <button data-act="tab" data-v="settings"><i data-icon="sliders"></i><span data-i18n="nav.settings"></span></button>
+    </nav>
+    <div class="profile">
+      <label for="profile" class="rail-label" data-i18n="profile.title"></label>
+      <select id="profile"></select>
+      <div class="profile-actions">
+        <button class="icon-btn" data-act="profile-new" data-i18n-title="profile.new"><i data-icon="plus"></i></button>
+        <button class="icon-btn" data-act="profile-rename" data-i18n-title="act.rename"><i data-icon="pencil"></i></button>
+        <button class="icon-btn" data-act="profile-delete" data-i18n-title="act.delete"><i data-icon="trash"></i></button>
+      </div>
+    </div>
+    <div class="grow"></div>
+    <div id="tasks" class="tasks" aria-live="polite"></div>
+    <button class="account" data-act="tab" data-v="settings" id="account"></button>
+  </aside>
+
+  <main class="main">
+    <section id="v-mods" class="view">
+      <header class="toolbar">
+        <label class="search"><i data-icon="search"></i><input id="q" type="search" data-i18n-ph="search.mods" data-i18n-title="search.mods"></label>
+        <div class="chips" id="chips" role="group"></div>
+        <select id="cat" data-i18n-title="filter.allCats"></select>
+        <div class="grow"></div>
+        <button class="btn" data-act="add"><i data-icon="plus"></i><span data-i18n="act.add"></span></button>
+        <button class="btn primary" data-act="launch"><i data-icon="play"></i><span data-i18n="act.play"></span></button>
+      </header>
+      <div class="content">
+        <div class="listcol" id="listcol">
+          <div id="banners"></div>
+          <div class="listhead"><span id="stats"></span><span id="filtered"></span></div>
+          <ol id="list" class="list"></ol>
+          <div id="empty" class="empty" hidden>
+            <i data-icon="layers" class="big"></i>
+            <h2 data-i18n="empty.title"></h2>
+            <p data-i18n="empty.body"></p>
+            <div class="actions center">
+              <button class="btn primary" data-act="add"><i data-icon="plus"></i><span data-i18n="act.add"></span></button>
+              <button class="btn" data-act="tab" data-v="discover"><i data-icon="compass"></i><span data-i18n="nav.discover"></span></button>
+            </div>
+          </div>
+          <p class="hint" id="hint" data-i18n="list.hint"></p>
+        </div>
+        <aside id="detail" class="detail" aria-live="polite"></aside>
+      </div>
+    </section>
+
+    <section id="v-discover" class="view" hidden>
+      <header class="toolbar">
+        <label class="search wide"><i data-icon="search"></i><input id="dq" type="search" data-i18n-ph="search.nexus" data-i18n-title="search.nexus"></label>
+        <select id="dsort">
+          <option value="popular" data-i18n="sort.popular"></option>
+          <option value="downloads" data-i18n="sort.downloads"></option>
+          <option value="updated" data-i18n="sort.updated"></option>
+          <option value="new" data-i18n="sort.new"></option>
+        </select>
+        <span id="dcount" class="muted"></span>
+      </header>
+      <div class="scroll">
+        <p class="hint top" data-i18n="disc.hint"></p>
+        <div id="grid" class="grid"></div>
+        <div class="actions center"><button id="more" class="btn" data-act="more" hidden data-i18n="act.more"></button></div>
+      </div>
+    </section>
+
+    <section id="v-settings" class="view" hidden>
+      <div class="scroll"><div id="settings" class="settings"></div></div>
+    </section>
+  </main>
+</div>
+
+<div id="drop" class="drop" hidden><div><i data-icon="download" class="big"></i><strong data-i18n="drop.title"></strong><span>.zip · .7z · .rar · .pak</span></div></div>
+<div id="modal" class="modal" hidden></div>
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

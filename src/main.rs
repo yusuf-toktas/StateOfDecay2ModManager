@@ -1,0 +1,412 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod archive;
+mod nexus;
+mod pak;
+mod platform;
+mod store;
+
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use store::{lock, Hint, Msg, Res, Shared, Store};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+/// Tells the UI to reload its state.
+fn changed(app: &AppHandle) {
+    let _ = app.emit("changed", ());
+}
+
+fn mutate(app: &AppHandle, s: &Shared, f: impl FnOnce(&mut Store) -> Res<Value>) -> Res<Value> {
+    let r = f(&mut lock(s));
+    changed(app);
+    r
+}
+
+/// Fetches Nexus info for a freshly installed, Nexus-linked mod.
+fn refresh_new(app: &AppHandle, shared: &Shared, r: &Value) {
+    if let (Some(_), Some(id)) = (r["nexus_id"].as_u64(), r["id"].as_str()) {
+        let (app, shared, id) = (app.clone(), shared.clone(), id.to_string());
+        std::thread::spawn(move || {
+            if store::refresh_info(&shared, Some(vec![id])).is_ok() {
+                changed(&app);
+            }
+        });
+    }
+}
+
+/// Runs a download job on its own thread; progress goes to the UI as "tasks" events.
+fn spawn_task(
+    app: &AppHandle,
+    shared: Shared,
+    job: impl FnOnce(&Shared, &str, &dyn Fn()) -> Res<Value> + Send + 'static,
+) {
+    let id = lock(&shared).task_new(Msg::new("task.preparing"));
+    changed(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let notify = || {
+            let tasks = lock(&shared).tasks.clone();
+            let _ = app.emit("tasks", tasks);
+        };
+        let result = job(&shared, &id, &notify);
+        lock(&shared).task_set(&id, |t| {
+            t.ended = store::now();
+            match &result {
+                Ok(r) => {
+                    t.state = "done";
+                    t.progress = 100;
+                    let code = if r["updated"].as_bool() == Some(true) { "task.updated" } else { "task.done" };
+                    t.label = Msg::with(code, json!({ "name": r["name"] }));
+                }
+                Err(e) => {
+                    t.state = "error";
+                    t.error = Some(e.clone());
+                }
+            }
+        });
+        if let Ok(r) = &result {
+            refresh_new(&app, &shared, r);
+        }
+        changed(&app);
+    });
+}
+
+fn start_nxm(app: &AppHandle, url: String) {
+    let shared = app.state::<Shared>().inner().clone();
+    spawn_task(app, shared, move |shared, task, notify| {
+        let link = nexus::parse_nxm(&url)?;
+        store::fetch_install(shared, task, link.mod_id, link.file_id, link.auth, notify)
+    });
+}
+
+// ---------------------------------------------------------------- commands
+
+#[tauri::command(async)]
+fn get_state(s: State<'_, Shared>) -> Value {
+    lock(&s).state()
+}
+
+#[tauri::command(async)]
+fn pick_files(app: AppHandle) -> Vec<String> {
+    app.dialog()
+        .file()
+        .add_filter("Mods", &["zip", "7z", "rar", "pak"])
+        .blocking_pick_files()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|f| f.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
+#[tauri::command(async)]
+fn install_paths(app: AppHandle, s: State<'_, Shared>, paths: Vec<String>) -> Vec<Value> {
+    let results = paths
+        .iter()
+        .map(|p| {
+            let name = Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            match store::install(&s, Path::new(p), &name, Hint::default()) {
+                Ok(r) => {
+                    refresh_new(&app, &s, &r);
+                    json!({ "ok": r })
+                }
+                Err(e) => json!({ "name": name, "err": e }),
+            }
+        })
+        .collect();
+    changed(&app);
+    results
+}
+
+#[tauri::command(async)]
+fn set_order(app: AppHandle, s: State<'_, Shared>, order: Vec<String>) -> Res<Value> {
+    mutate(&app, &s, |st| st.set_order(order))
+}
+
+#[tauri::command(async)]
+fn toggle_mod(app: AppHandle, s: State<'_, Shared>, id: String, enabled: bool) -> Res<Value> {
+    mutate(&app, &s, |st| st.set_enabled(&id, enabled))
+}
+
+#[tauri::command(async)]
+fn toggle_file(app: AppHandle, s: State<'_, Shared>, id: String, name: String, enabled: bool) -> Res<Value> {
+    mutate(&app, &s, |st| st.set_file(&id, &name, enabled))
+}
+
+#[tauri::command(async)]
+fn remove_mod(app: AppHandle, s: State<'_, Shared>, id: String) -> Res<Value> {
+    mutate(&app, &s, |st| st.remove(&id))
+}
+
+#[tauri::command(async)]
+fn import_unmanaged(app: AppHandle, s: State<'_, Shared>) -> Res<Value> {
+    mutate(&app, &s, |st| st.import_unmanaged())
+}
+
+#[tauri::command(async)]
+fn redeploy(app: AppHandle, s: State<'_, Shared>) -> Res<Value> {
+    mutate(&app, &s, |st| st.deploy(false))
+}
+
+#[tauri::command(async)]
+fn purge(app: AppHandle, s: State<'_, Shared>) -> Res<Value> {
+    mutate(&app, &s, |st| st.deploy(true))
+}
+
+#[tauri::command(async)]
+fn update_settings(app: AppHandle, s: State<'_, Shared>, patch: Value) -> Res<Value> {
+    mutate(&app, &s, |st| st.update_settings(&patch))
+}
+
+#[tauri::command(async)]
+fn profile_create(app: AppHandle, s: State<'_, Shared>, name: String) -> Res<Value> {
+    mutate(&app, &s, |st| st.profile_create(&name))
+}
+
+#[tauri::command(async)]
+fn profile_switch(app: AppHandle, s: State<'_, Shared>, name: String) -> Res<Value> {
+    mutate(&app, &s, |st| st.profile_switch(&name))
+}
+
+#[tauri::command(async)]
+fn profile_rename(app: AppHandle, s: State<'_, Shared>, from: String, to: String) -> Res<Value> {
+    mutate(&app, &s, |st| st.profile_rename(&from, &to))
+}
+
+#[tauri::command(async)]
+fn profile_delete(app: AppHandle, s: State<'_, Shared>, name: String) -> Res<Value> {
+    mutate(&app, &s, |st| st.profile_delete(&name))
+}
+
+#[tauri::command(async)]
+fn mod_files(s: State<'_, Shared>, id: String) -> Res<Value> {
+    lock(&s).files(&id)
+}
+
+#[tauri::command(async)]
+fn link_mod(app: AppHandle, s: State<'_, Shared>, id: String, text: String) -> Res<Value> {
+    let r = store::link(&s, &id, &text);
+    changed(&app);
+    r
+}
+
+#[tauri::command(async)]
+fn refresh_all(app: AppHandle, s: State<'_, Shared>) -> Res<Value> {
+    let r = store::refresh_info(&s, None);
+    changed(&app);
+    r
+}
+
+#[tauri::command(async)]
+fn discover(s: State<'_, Shared>, q: String, sort: String, offset: u64) -> Res<Value> {
+    store::discover(&s, &q, &sort, offset)
+}
+
+#[tauri::command(async)]
+fn nexus_connect(app: AppHandle, s: State<'_, Shared>, key: String) -> Res<Value> {
+    let r = store::connect(&s, &key);
+    changed(&app);
+    r
+}
+
+#[tauri::command(async)]
+fn nexus_disconnect(app: AppHandle, s: State<'_, Shared>) {
+    store::disconnect(&s);
+    changed(&app);
+}
+
+/// One-click download: Premium downloads directly; otherwise the Nexus files page opens and its
+/// "Mod Manager Download" button comes back to us as an nxm:// link.
+#[tauri::command(async)]
+fn download_mod(app: AppHandle, s: State<'_, Shared>, nid: u64) -> Res<Value> {
+    let premium = {
+        let st = lock(&s);
+        st.api_key.is_some() && st.nexus_user.as_ref().and_then(|u| u["premium"].as_bool()) == Some(true)
+    };
+    let page = format!("https://www.nexusmods.com/{}/mods/{nid}?tab=files", nexus::GAME);
+    if !premium {
+        platform::open(&page)?;
+        return Ok(json!({ "opened": true }));
+    }
+    spawn_task(&app, s.inner().clone(), move |shared, task, notify| {
+        let key = lock(shared).api_key.clone().ok_or_else(|| Msg::new("need_key"))?;
+        match nexus::main_file(&key, nid)? {
+            Some(file_id) => store::fetch_install(shared, task, nid, file_id, None, notify),
+            None => {
+                let _ = platform::open(&page);
+                Err(Msg::new("no_main_file"))
+            }
+        }
+    });
+    Ok(json!({ "started": true }))
+}
+
+#[tauri::command(async)]
+fn open_url(url: String) -> Res<()> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(Msg::new("bad_url"));
+    }
+    platform::open(&url)
+}
+
+#[tauri::command(async)]
+fn open_dir(s: State<'_, Shared>, which: String) -> Res<()> {
+    let (path, ours) = lock(&s).folder(&which).ok_or_else(|| Msg::new("unknown_folder"))?;
+    if ours {
+        std::fs::create_dir_all(&path)?;
+    }
+    if !path.is_dir() {
+        return Err(Msg::with("folder_missing", json!({ "path": path })));
+    }
+    platform::open(&path.to_string_lossy())
+}
+
+#[tauri::command(async)]
+fn launch_game(s: State<'_, Shared>) -> Res<()> {
+    let dir = lock(&s).settings.game_dir.clone();
+    platform::launch(&dir)
+}
+
+// ---------------------------------------------------------------- startup
+
+fn startup(app: AppHandle, nxm: Option<String>) {
+    let shared = app.state::<Shared>().inner().clone();
+    let data = lock(&shared).data.clone();
+    if let Some(key) = platform::secret_get(&data) {
+        lock(&shared).api_key = Some(key.clone());
+        changed(&app);
+        if let Ok(user) = nexus::validate(&key) {
+            lock(&shared).nexus_user = Some(user);
+        }
+    }
+    let _ = lock(&shared).deploy(false); // repairs files removed or changed by hand
+    changed(&app);
+    if let Some(url) = nxm {
+        start_nxm(&app, url);
+    }
+    let stale = lock(&shared).stale_ids();
+    if !stale.is_empty() && store::refresh_info(&shared, Some(stale)).is_ok() {
+        changed(&app);
+    }
+}
+
+/// Flags used by the installers: --register-nxm, --unregister-nxm, --purge [--delete-data].
+fn cli(args: &[String]) -> bool {
+    let has = |f: &str| args.iter().any(|a| a == f);
+    if !(has("--register-nxm") || has("--unregister-nxm") || has("--purge")) {
+        return false;
+    }
+    let mut st = Store::open(platform::data_dir());
+    if has("--register-nxm") || has("--unregister-nxm") {
+        let on = has("--register-nxm");
+        if platform::set_nxm(on, &mut st.settings.nxm_prev).is_ok() {
+            st.settings.nxm = on;
+            let _ = st.save();
+        }
+    }
+    if has("--purge") {
+        let _ = st.deploy(true);
+        if has("--delete-data") {
+            platform::secret_delete(&st.data);
+            let _ = std::fs::remove_dir_all(&st.data);
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every translation has exactly the English keys and the same {placeholders}.
+    #[test]
+    fn locales_match_english() {
+        use std::collections::BTreeSet;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/locales");
+        let load = |name: &str| -> serde_json::Map<String, serde_json::Value> {
+            let text = std::fs::read_to_string(dir.join(name)).unwrap();
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"))
+        };
+        let holes = |s: &str| -> BTreeSet<String> {
+            s.split('{').skip(1).filter_map(|p| p.split_once('}').map(|(h, _)| h.to_string())).collect()
+        };
+        let en = load("en.json");
+        let mut count = 0;
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let tr = load(&name);
+            assert_eq!(tr.keys().collect::<Vec<_>>(), en.keys().collect::<Vec<_>>(), "{name}: keys differ from en.json");
+            for (k, v) in &en {
+                let (a, b) = (holes(v.as_str().unwrap()), holes(tr[k].as_str().unwrap()));
+                assert_eq!(a, b, "{name}: placeholders of {k}");
+            }
+            count += 1;
+        }
+        assert!(count >= 16, "expected at least the 16 shipped languages, found {count}");
+    }
+}
+
+fn is_nxm(a: &str) -> bool {
+    a.to_ascii_lowercase().starts_with("nxm://")
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if cli(&args) {
+        return;
+    }
+    let nxm = args.iter().find(|a| is_nxm(a)).cloned();
+    if let Some(url) = nxm.as_deref().filter(|u| !nexus::is_ours(u)) {
+        // another game's link: hand it to the previous handler (e.g. Vortex) and quit
+        platform::forward_nxm(url, &Store::open(platform::data_dir()).settings.nxm_prev);
+        return;
+    }
+    let shared: Shared = Arc::new(Mutex::new(Store::open(platform::data_dir())));
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(url) = argv.iter().find(|a| is_nxm(a) && nexus::is_ours(a)) {
+                start_nxm(app, url.clone());
+            }
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .manage(shared)
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            pick_files,
+            install_paths,
+            set_order,
+            toggle_mod,
+            toggle_file,
+            remove_mod,
+            import_unmanaged,
+            redeploy,
+            purge,
+            update_settings,
+            profile_create,
+            profile_switch,
+            profile_rename,
+            profile_delete,
+            mod_files,
+            link_mod,
+            refresh_all,
+            discover,
+            nexus_connect,
+            nexus_disconnect,
+            download_mod,
+            open_url,
+            open_dir,
+            launch_game,
+        ])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            std::thread::spawn(move || startup(handle, nxm));
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("failed to start SoD2 Mod Manager");
+}
