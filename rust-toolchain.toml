@@ -1,0 +1,4 @@
+# Pinned so local, Docker and CI builds use the same compiler (reproducible release builds).
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"

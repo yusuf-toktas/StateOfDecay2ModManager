@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SignPath artifact configuration "installer": signs the Inno Setup installer (built from the
+     already signed app) inside the GitHub artifact zip. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="SoD2ModManager-${version}-Setup.exe" product-name="SoD2 Mod Manager" product-version="${version}" company-name="Yusuf Toktaş">
+      <authenticode-sign /> <!-- SHA-256 by default -->
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

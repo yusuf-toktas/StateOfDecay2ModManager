@@ -1,16 +1,42 @@
 ﻿; SoD2 Mod Manager - Windows installer (Inno Setup 6). Build with ..\..\build-windows.ps1
 #ifndef AppVersion
-  #define AppVersion "2.0.0"
+  #define AppVersion "2.2.0"
 #endif
-#define AppName "SoD2 Mod Manager"
+; the exe to package (a signed one in CI)
+#ifndef AppExeSource
+  #define AppExeSource "..\..\target\release\sod2-mod-manager.exe"
+#endif
+; overridable only so a test install can't touch the real one
+#ifndef AppName
+  #define AppName "SoD2 Mod Manager"
+#endif
+#ifndef AppGuid
+  #define AppGuid "8E0B6A35-5B2C-4E7D-9C61-2F1C8B9C2D41"
+#endif
+; the WebView2 data folder (named after the app identifier); a test install must override it too
+#ifndef WebViewData
+  #define WebViewData "com.sod2modmanager.desktop"
+#endif
 #define AppExe "sod2-mod-manager.exe"
+#define AppPublisher "Yusuf Toktaş"
+#define AppURL "https://github.com/yusuf-toktas/StateOfDecay2ModManager"
 
 [Setup]
-AppId={{8E0B6A35-5B2C-4E7D-9C61-2F1C8B9C2D41}
+AppId={{{#AppGuid}}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=SoD2 Mod Manager
+AppPublisher={#AppPublisher}
+AppPublisherURL={#AppURL}
+AppSupportURL={#AppURL}/issues
+AppUpdatesURL={#AppURL}/releases
+AppCopyright=Copyright © 2026 {#AppPublisher}. Apache License 2.0.
+VersionInfoVersion={#AppVersion}
+VersionInfoProductVersion={#AppVersion}
+VersionInfoProductName={#AppName}
+VersionInfoDescription={#AppName} Setup
+VersionInfoCompany={#AppPublisher}
+VersionInfoCopyright=Copyright © 2026 {#AppPublisher}. Apache License 2.0.
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -20,7 +46,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-OutputDir=..\..\dist
+OutputDir=..\..\dist\{#AppVersion}\windows
 OutputBaseFilename=SoD2ModManager-{#AppVersion}-Setup
 SetupIconFile=..\..\icons\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
@@ -106,7 +132,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "nxm"; Description: "{cm:NxmTask}"; GroupDescription: "Nexus Mods"
 
 [Files]
-Source: "..\..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#AppExeSource}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
+Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\PRIVACY.md"; DestDir: "{app}"; Flags: ignoreversion
+; Microsoft's own installer, only run when the WebView2 runtime is missing (build-windows.ps1 checks its signature)
 Source: "MicrosoftEdgeWebview2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsWebView2
 
 [Icons]
@@ -124,7 +154,7 @@ Filename: "{app}\{#AppExe}"; Parameters: "--unregister-nxm"; Flags: runhidden wa
 
 [UninstallDelete]
 ; WebView2 cache of the app window (no user data)
-Type: filesandordirs; Name: "{localappdata}\com.sod2modmanager.desktop"
+Type: filesandordirs; Name: "{localappdata}\{#WebViewData}"
 
 [Code]
 function HasWebView2(Root: Integer; Key: String): Boolean;
