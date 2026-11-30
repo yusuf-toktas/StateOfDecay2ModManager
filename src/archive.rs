@@ -1,15 +1,17 @@
-//! Extracts .zip and .7z with pure Rust (paths that escape the target are refused);
-//! .rar and anything the pure Rust readers can't handle go through a system tool.
+//! Extracts .zip and .7z with pure Rust and .rar with a system tool. Paths that escape the
+//! target are refused, and every route is held to the same size cap (zip-bomb protection).
 
 use crate::store::{Msg, Res};
 use serde_json::json;
+use std::io::{Read, Seek};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 const MAX_TOTAL: u64 = 16 << 30; // 16 GiB: a mod archive bigger than this is a zip bomb
 const MAX_ENTRIES: usize = 200_000;
 
-/// Why a native extraction stopped: a size/entry limit (final) or anything else (try a system tool).
+/// Why an extraction stopped: the size/entry cap, or anything else (with a message).
 enum Fail {
     Limit,
     Other(String),
@@ -21,7 +23,9 @@ pub fn extract(archive: &Path, dest: &Path) -> Res<()> {
 
 fn extract_limited(archive: &Path, dest: &Path, max_total: u64) -> Res<()> {
     let ext = archive.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let native = match ext.as_str() {
+    // .zip and .7z never fall back to a system tool: a crafted archive could fail the native
+    // reader on purpose to get extracted by a tool without our checks
+    let result = match ext.as_str() {
         "zip" => extract_zip(archive, dest, max_total),
         "7z" => sevenz_rust2::decompress_file_with_limits(
             archive,
@@ -32,30 +36,32 @@ fn extract_limited(archive: &Path, dest: &Path, max_total: u64) -> Res<()> {
             sevenz_rust2::Error::TotalSizeLimitExceeded { .. } | sevenz_rust2::Error::EntryLimitExceeded { .. } => Fail::Limit,
             e => Fail::Other(e.to_string()),
         }),
-        _ => Err(Fail::Other(String::new())),
+        _ => external(archive, dest, max_total), // .rar has no pure Rust reader
     };
-    let native_err = match native {
-        Ok(()) => return Ok(()),
-        // a limit is a refusal, never a reason to retry with a tool that has no limits
-        Err(Fail::Limit) => return Err(Msg::with("archive", json!({ "detail": "archive too large" }))),
-        Err(Fail::Other(e)) => e,
-    };
-    // the fallback starts from an empty folder, so half-extracted files can't mix in
-    let _ = std::fs::remove_dir_all(dest);
-    std::fs::create_dir_all(dest)?;
-    // shortcut: system extractors have no size cap, so a .rar bomb still fills the disk; add a listing pre-check if that matters
-    match external(archive, dest) {
+    match result {
         Ok(()) => Ok(()),
-        Err(None) if ext == "rar" => Err(Msg::new("rar_tool")),
-        Err(tool_err) => {
-            let detail = if native_err.is_empty() { tool_err.unwrap_or_default() } else { native_err };
-            Err(Msg::with("archive", json!({ "detail": detail })))
-        }
+        Err(Fail::Limit) => Err(Msg::with("archive", json!({ "detail": "archive too large" }))),
+        Err(Fail::Other(e)) if e.is_empty() => Err(Msg::new("rar_tool")),
+        Err(Fail::Other(e)) => Err(Msg::with("archive", json!({ "detail": e }))),
     }
 }
 
+/// Bytes of all files under `dir` (symlinks not followed).
+fn dir_size(dir: &Path) -> u64 {
+    let (mut total, mut stack) = (0, vec![dir.to_path_buf()]);
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            match e.metadata() {
+                Ok(m) if m.is_dir() => stack.push(e.path()),
+                Ok(m) => total += m.len(),
+                Err(_) => {}
+            }
+        }
+    }
+    total
+}
+
 fn extract_zip(archive: &Path, dest: &Path, max_total: u64) -> Result<(), Fail> {
-    use std::io::Read;
     let other = |e: &dyn std::fmt::Display| Fail::Other(e.to_string());
     let file = std::fs::File::open(archive).map_err(|e| other(&e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| other(&e))?;
@@ -82,9 +88,9 @@ fn extract_zip(archive: &Path, dest: &Path, max_total: u64) -> Result<(), Fail> 
     Ok(())
 }
 
-/// System extractors; all of them refuse "../" and absolute paths by default.
-/// Err(None) = no tool installed, Err(Some(stderr)) = a tool ran and failed.
-fn external(archive: &Path, dest: &Path) -> Result<(), Option<String>> {
+/// System extractors (all refuse "../" and absolute paths by default), watched against the size
+/// cap: past it the tool is stopped. Fail::Other("") = no tool installed.
+fn external(archive: &Path, dest: &Path, max_total: u64) -> Result<(), Fail> {
     let a = archive.as_os_str();
     let d = dest.as_os_str();
     let mut tools: Vec<Command> = Vec::new();
@@ -109,16 +115,42 @@ fn external(archive: &Path, dest: &Path) -> Result<(), Option<String>> {
             tools.push(c);
         }
     }
-    let mut failure = None;
+    let mut failure = String::new();
     for mut c in tools {
+        let _ = std::fs::remove_dir_all(dest); // each tool starts from an empty folder
+        std::fs::create_dir_all(dest).map_err(|e| Fail::Other(e.to_string()))?;
+        // stderr goes to a file: a pipe nobody reads could fill up and stall the tool
+        let mut log = tempfile::tempfile().map_err(|e| Fail::Other(e.to_string()))?;
+        let log_out = log.try_clone().map_err(|e| Fail::Other(e.to_string()))?;
         crate::platform::no_window(&mut c);
-        match c.output() {
-            Ok(o) if o.status.success() => return Ok(()),
-            Ok(o) => failure = Some(String::from_utf8_lossy(&o.stderr).trim().chars().take(300).collect()),
-            Err(_) => {} // tool not installed
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log_out);
+        let Ok(mut child) = c.spawn() else { continue }; // tool not installed
+        let status = loop {
+            if dir_size(dest) > max_total {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Fail::Limit);
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => std::thread::sleep(Duration::from_millis(200)),
+                Err(_) => break None,
+            }
+        };
+        if dir_size(dest) > max_total {
+            return Err(Fail::Limit); // finished between two checks
+        }
+        if status.is_some_and(|s| s.success()) {
+            return Ok(());
+        }
+        let mut err = String::new();
+        let _ = log.rewind().and_then(|_| log.read_to_string(&mut err));
+        failure = err.trim().chars().take(300).collect::<String>();
+        if failure.is_empty() {
+            failure = "extraction failed".into();
         }
     }
-    Err(failure)
+    Err(Fail::Other(failure))
 }
 
 #[cfg(test)]
@@ -156,5 +188,19 @@ mod tests {
         let out = dir.path().join("out");
         assert_eq!(extract_limited(&zp, &out, 10).unwrap_err().code, "archive");
         assert!(std::fs::metadata(out.join("big.pak")).map(|m| m.len()).unwrap_or(0) < 64);
+        // the system-tool route (used for .rar) is held to the same cap
+        match external(&zp, &out, 10) {
+            Err(Fail::Other(e)) if e.is_empty() => {} // no extractor installed here (e.g. the Linux build image)
+            Err(Fail::Limit) => {}
+            Ok(()) => panic!("the size cap was bypassed"),
+            Err(Fail::Other(e)) => panic!("unexpected failure: {e}"),
+        }
+        // ...and still extracts normally under the cap
+        let ok = dir.path().join("ok");
+        match external(&zp, &ok, 1 << 20) {
+            Err(Fail::Other(e)) if e.is_empty() => {}
+            Ok(()) => assert_eq!(std::fs::read(ok.join("big.pak")).unwrap().len(), 64),
+            Err(_) => panic!("extraction under the cap failed"),
+        }
     }
 }
