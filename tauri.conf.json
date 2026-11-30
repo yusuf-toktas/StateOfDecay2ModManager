@@ -26,8 +26,8 @@
     "longDescription": "Install, order and toggle State of Decay 2 mods, see conflicts, and download from Nexus Mods with one click.",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"],
     "linux": {
-      "deb": { "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "xdg-utils"] },
-      "rpm": { "depends": ["webkit2gtk4.1", "gtk3", "xdg-utils"] }
+      "deb": { "depends": ["xdg-utils"] },
+      "rpm": { "depends": ["xdg-utils"] }
     }
   }
 }

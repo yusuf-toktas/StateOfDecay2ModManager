@@ -12,23 +12,29 @@ case "$kind" in
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
     apt-get install -y -qq /pkgs/*.deb xvfb xauth >/dev/null
-    dpkg -L sod2-mod-manager | grep -E 'bin/|\.desktop$|icons/.*128x128'
+    pkg=$(dpkg-deb -f /pkgs/*.deb Package)
+    echo "package $pkg $(dpkg-deb -f /pkgs/*.deb Version), depends: $(dpkg-deb -f /pkgs/*.deb Depends)"
+    dpkg -L "$pkg" | grep -E 'bin/|\.desktop$|icons/.*128x128'
     bin=/usr/bin/sod2-mod-manager ;;
   rpm)
     dnf install -y -q /pkgs/*.rpm xorg-x11-server-Xvfb xauth >/dev/null
-    rpm -ql sod2-mod-manager | grep -E 'bin/|\.desktop$|icons/.*128x128'
+    pkg=$(rpm -qp --qf '%{NAME}' /pkgs/*.rpm)
+    echo "package $pkg $(rpm -qp --qf '%{VERSION}' /pkgs/*.rpm), requires: $(rpm -qpR /pkgs/*.rpm | grep -v '^rpmlib' | tr '\n' ' ')"
+    rpm -ql "$pkg" | grep -E 'bin/|\.desktop$|icons/.*128x128'
     bin=/usr/bin/sod2-mod-manager ;;
   appimage)
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    apt-get install -y -qq xvfb xauth libfuse2 >/dev/null || true
+    # an AppImage leaves out libraries every desktop has (fontconfig, X11, Mesa GL/GBM …)
+    apt-get install -y -qq xvfb xauth libgtk-3-0 libgbm1 libegl1 libgl1 libgles2 >/dev/null
     cp /pkgs/*.AppImage /tmp/app.AppImage && chmod +x /tmp/app.AppImage
     cd /tmp && ./app.AppImage --appimage-extract >/dev/null
     bin=/tmp/squashfs-root/AppRun ;;
 esac
 echo "== dependencies resolve"
 [ "$kind" = appimage ] || ! ldd "$bin" | grep 'not found'
-echo "== CLI path (installer flags) runs: $("$bin" --purge && echo ok)"
+"$bin" --purge
+echo "== CLI path (installer flags) runs: ok"
 echo "== GUI starts under Xvfb (still running after 10 s = ok)"
 set +e
 timeout 10 xvfb-run -a "$bin" >/tmp/gui.log 2>&1
