@@ -9,19 +9,41 @@ use std::process::Command;
 const MAX_TOTAL: u64 = 16 << 30; // 16 GiB: a mod archive bigger than this is a zip bomb
 const MAX_ENTRIES: usize = 200_000;
 
+/// Why a native extraction stopped: a size/entry limit (final) or anything else (try a system tool).
+enum Fail {
+    Limit,
+    Other(String),
+}
+
 pub fn extract(archive: &Path, dest: &Path) -> Res<()> {
+    extract_limited(archive, dest, MAX_TOTAL)
+}
+
+fn extract_limited(archive: &Path, dest: &Path, max_total: u64) -> Res<()> {
     let ext = archive.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let native = match ext.as_str() {
-        "zip" => extract_zip(archive, dest),
+        "zip" => extract_zip(archive, dest, max_total),
         "7z" => sevenz_rust2::decompress_file_with_limits(
             archive,
             dest,
-            sevenz_rust2::ExtractLimits::new().max_total_size(MAX_TOTAL).max_entries(MAX_ENTRIES),
+            sevenz_rust2::ExtractLimits::new().max_total_size(max_total).max_entries(MAX_ENTRIES),
         )
-        .map_err(|e| e.to_string()),
-        _ => Err(String::new()),
+        .map_err(|e| match e {
+            sevenz_rust2::Error::TotalSizeLimitExceeded { .. } | sevenz_rust2::Error::EntryLimitExceeded { .. } => Fail::Limit,
+            e => Fail::Other(e.to_string()),
+        }),
+        _ => Err(Fail::Other(String::new())),
     };
-    let Err(native_err) = native else { return Ok(()) };
+    let native_err = match native {
+        Ok(()) => return Ok(()),
+        // a limit is a refusal, never a reason to retry with a tool that has no limits
+        Err(Fail::Limit) => return Err(Msg::with("archive", json!({ "detail": "archive too large" }))),
+        Err(Fail::Other(e)) => e,
+    };
+    // the fallback starts from an empty folder, so half-extracted files can't mix in
+    let _ = std::fs::remove_dir_all(dest);
+    std::fs::create_dir_all(dest)?;
+    // shortcut: system extractors have no size cap, so a .rar bomb still fills the disk; add a listing pre-check if that matters
     match external(archive, dest) {
         Ok(()) => Ok(()),
         Err(None) if ext == "rar" => Err(Msg::new("rar_tool")),
@@ -32,26 +54,30 @@ pub fn extract(archive: &Path, dest: &Path) -> Res<()> {
     }
 }
 
-fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+fn extract_zip(archive: &Path, dest: &Path, max_total: u64) -> Result<(), Fail> {
+    use std::io::Read;
+    let other = |e: &dyn std::fmt::Display| Fail::Other(e.to_string());
+    let file = std::fs::File::open(archive).map_err(|e| other(&e))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| other(&e))?;
     if zip.len() > MAX_ENTRIES {
-        return Err("too many entries".into());
+        return Err(Fail::Limit);
     }
-    let mut total = 0u64;
+    let mut left = max_total;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        let Some(rel) = entry.enclosed_name() else { continue }; // "../x" or absolute: refused
+        let mut entry = zip.by_index(i).map_err(|e| other(&e))?;
+        let Some(rel) = entry.enclosed_name() else { continue }; // "../x", absolute or "C:x": refused
         if entry.is_dir() || entry.is_symlink() {
             continue;
         }
-        total = total.saturating_add(entry.size());
-        if total > MAX_TOTAL {
-            return Err("archive too large".into());
-        }
         let out = dest.join(rel);
-        std::fs::create_dir_all(out.parent().unwrap_or(dest)).map_err(|e| e.to_string())?;
-        let mut f = std::fs::File::create(&out).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut f).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(out.parent().unwrap_or(dest)).map_err(|e| other(&e))?;
+        let mut f = std::fs::File::create(&out).map_err(|e| other(&e))?;
+        // count the bytes really written: the size in the zip header can lie
+        let written = std::io::copy(&mut (&mut entry).take(left + 1), &mut f).map_err(|e| other(&e))?;
+        if written > left {
+            return Err(Fail::Limit);
+        }
+        left -= written;
     }
     Ok(())
 }
@@ -115,5 +141,20 @@ mod tests {
         extract(&zp, &out).unwrap();
         assert!(out.join("ok/a.pak").exists());
         assert!(!dir.path().join("evil.txt").exists());
+    }
+
+    #[test]
+    fn size_limit_is_final() {
+        // 64 bytes against a 10-byte cap: refused, and not handed to tar (which would extract it whole)
+        let dir = tempfile::tempdir().unwrap();
+        let zp = dir.path().join("big.zip");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zp).unwrap());
+        let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        z.start_file("big.pak", opt).unwrap();
+        z.write_all(&[7u8; 64]).unwrap();
+        z.finish().unwrap();
+        let out = dir.path().join("out");
+        assert_eq!(extract_limited(&zp, &out, 10).unwrap_err().code, "archive");
+        assert!(std::fs::metadata(out.join("big.pak")).map(|m| m.len()).unwrap_or(0) < 64);
     }
 }

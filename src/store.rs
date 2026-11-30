@@ -163,6 +163,27 @@ fn file_name(p: &str) -> String {
     p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()
 }
 
+/// A file name from the network made safe to create in a folder: no separators, no ':'
+/// (drive-relative paths, NTFS streams), no "." / "..", no Windows device names.
+fn safe_file_name(name: &str, fallback: &str) -> String {
+    let clean: String = file_name(name)
+        .chars()
+        .map(|c| if c.is_alphanumeric() || " ._-()[]+".contains(c) { c } else { '_' })
+        .collect();
+    let clean = clean.trim_matches(|c| c == '.' || c == ' ');
+    if clean.is_empty() {
+        return fallback.to_string();
+    }
+    let stem = clean.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let device = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
+    if device {
+        format!("_{clean}")
+    } else {
+        clean.to_string()
+    }
+}
+
 fn ext_of(p: &str) -> String {
     let n = file_name(p);
     n.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
@@ -1176,7 +1197,7 @@ pub fn fetch_install(
 ) -> Res<Value> {
     let key = lock(shared).api_key.clone().ok_or_else(|| Msg::new("need_key"))?;
     let info = nexus::file_info(&key, mod_id, file_id)?;
-    let fname = file_name(info["file_name"].as_str().unwrap_or(&format!("{mod_id}-{file_id}.zip")));
+    let fname = safe_file_name(info["file_name"].as_str().unwrap_or(""), &format!("{mod_id}-{file_id}.zip"));
     let shown = info["name"].as_str().unwrap_or(&fname).to_string();
     lock(shared).task_set(task, |t| t.label = Msg::with("task.downloading", json!({ "name": shown })));
     notify();
@@ -1226,6 +1247,12 @@ mod tests {
         assert!(!has_update(&m("1-0-2", "1.0.2")));
         assert!(!has_update(&m("", "2.0")));
         assert_eq!(timestamp().len(), 15);
+        assert_eq!(safe_file_name("Short Night-105-1-0-1600000000.zip", "x"), "Short Night-105-1-0-1600000000.zip");
+        assert_eq!(safe_file_name("C:evil.zip", "x"), "C_evil.zip");
+        assert_eq!(safe_file_name("..\\..\\up/mod.7z", "x"), "mod.7z");
+        assert_eq!(safe_file_name("mod.zip:stream", "x"), "mod.zip_stream");
+        assert_eq!(safe_file_name("..", "1-2.zip"), "1-2.zip");
+        assert_eq!(safe_file_name("CON.zip", "x"), "_CON.zip");
     }
 
     fn zip_file(path: &Path, members: &[(&str, &[u8])]) {
