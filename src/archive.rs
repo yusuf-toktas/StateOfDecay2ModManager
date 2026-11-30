@@ -46,19 +46,24 @@ fn extract_limited(archive: &Path, dest: &Path, max_total: u64) -> Res<()> {
     }
 }
 
-/// Bytes of all files under `dir` (symlinks not followed).
-fn dir_size(dir: &Path) -> u64 {
-    let (mut total, mut stack) = (0, vec![dir.to_path_buf()]);
+/// True when `dir` holds more than `max_total` bytes or more than MAX_ENTRIES files and folders
+/// (symlinks not followed; the walk stops as soon as the entry cap is passed).
+fn over_cap(dir: &Path, max_total: u64) -> bool {
+    let (mut bytes, mut entries, mut stack) = (0u64, 0usize, vec![dir.to_path_buf()]);
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            entries += 1;
+            if entries > MAX_ENTRIES {
+                return true;
+            }
             match e.metadata() {
                 Ok(m) if m.is_dir() => stack.push(e.path()),
-                Ok(m) => total += m.len(),
+                Ok(m) => bytes += m.len(),
                 Err(_) => {}
             }
         }
     }
-    total
+    bytes > max_total
 }
 
 fn extract_zip(archive: &Path, dest: &Path, max_total: u64) -> Result<(), Fail> {
@@ -89,7 +94,7 @@ fn extract_zip(archive: &Path, dest: &Path, max_total: u64) -> Result<(), Fail> 
 }
 
 /// System extractors (all refuse "../" and absolute paths by default), watched against the size
-/// cap: past it the tool is stopped. Fail::Other("") = no tool installed.
+/// and entry caps: past them the tool is stopped. Fail::Other("") = no tool installed.
 fn external(archive: &Path, dest: &Path, max_total: u64) -> Result<(), Fail> {
     let a = archive.as_os_str();
     let d = dest.as_os_str();
@@ -125,8 +130,9 @@ fn external(archive: &Path, dest: &Path, max_total: u64) -> Result<(), Fail> {
         crate::platform::no_window(&mut c);
         c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log_out);
         let Ok(mut child) = c.spawn() else { continue }; // tool not installed
+        // shortcut: polled every 200 ms, so a bomb can overshoot the cap by what it writes in that time (into a temp folder that is deleted afterwards); use a job object / write quota if that matters
         let status = loop {
-            if dir_size(dest) > max_total {
+            if over_cap(dest, max_total) {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(Fail::Limit);
@@ -137,7 +143,7 @@ fn external(archive: &Path, dest: &Path, max_total: u64) -> Result<(), Fail> {
                 Err(_) => break None,
             }
         };
-        if dir_size(dest) > max_total {
+        if over_cap(dest, max_total) {
             return Err(Fail::Limit); // finished between two checks
         }
         if status.is_some_and(|s| s.success()) {
