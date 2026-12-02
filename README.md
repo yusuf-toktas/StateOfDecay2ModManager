@@ -4,6 +4,18 @@
 
 A desktop mod manager for **State of Decay 2** on Windows and Linux. Install mods by drag and drop, set the load order, see conflicts, switch profiles and download from Nexus Mods with one click.
 
+<p align="center">
+  <b>Join Our Official Community</b>
+  <br>
+  <i>Built by Survivors, for Survivors.</i>
+</p>
+
+<p align="center">
+  <a href="https://discord.gg/64E36QMmmN">
+    <img src="https://img.shields.io/badge/Discord-Survivor%20Forge-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Survivor Forge on Discord">
+  </a>
+</p>
+
 ![My mods, dark theme](docs/screenshots/mods-dark.png)
 
 ## Features
